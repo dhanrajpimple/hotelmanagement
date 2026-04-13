@@ -1,0 +1,77 @@
+version: '3.9'
+
+services:
+
+  # ── Application ────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      target: production
+    container_name: hotel_app
+    restart: unless-stopped
+    ports:
+      - '${PORT:-3000}:3000'
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_HOST: db
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - hotel_net
+
+  # ── Primary Database ────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: hotel_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-hotel_management}
+    volumes:
+      - hotel_db_data:/var/lib/postgresql/data
+      # Auto-run schema on first init
+      - ./src/sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    ports:
+      - '5432:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-hotel_management}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - hotel_net
+
+  # ── Test Database ───────────────────────────────────────────
+  # Separate Postgres instance exclusively for Jest tests.
+  # Tests truncate tables themselves; this DB is never touched by the app service.
+  test-db:
+    image: postgres:16-alpine
+    container_name: hotel_test_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${TEST_DB_NAME:-hotel_test}
+    ports:
+      - '5433:5432'   # exposed on a different host port to avoid collision
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-postgres} -d ${TEST_DB_NAME:-hotel_test}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - hotel_net
+
+volumes:
+  hotel_db_data:
+    driver: local
+
+networks:
+  hotel_net:
+    driver: bridge
